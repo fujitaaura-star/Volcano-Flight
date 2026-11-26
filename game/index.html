@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volcano Run — a flight game</title>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a2233; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .hidden { display: none !important; }
+
+  /* --- HUD: glass panels, amber accents, readable at a glance. --- */
+  #hud { position: fixed; inset: 0; pointer-events: none; color: #eef1f5; z-index: 5; }
+  .panel { background: rgba(12, 16, 24, 0.62); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; backdrop-filter: blur(3px); }
+  #topbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  #objective { padding: 10px 14px; font-size: 15px; font-weight: 600; max-width: 46%; line-height: 1.35; }
+  #top-right { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .chip { padding: 8px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  #readouts { position: absolute; left: 12px; bottom: 128px; display: flex; gap: 8px; flex-wrap: wrap; }
+  #readouts .chip { font-size: 14px; }
+  #readouts .chip b { color: #ffb020; font-weight: 700; }
+  #gauges { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); border-radius: 10px; background: rgba(12, 16, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); }
+  #warn { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); padding: 8px 18px; font-size: 17px; font-weight: 800; letter-spacing: 1px; color: #ff5a4e; background: rgba(12, 16, 24, 0.66); border: 1px solid rgba(255, 90, 78, 0.55); border-radius: 8px; visibility: hidden; }
+  #message { position: absolute; top: 34%; left: 50%; transform: translateX(-50%); font-size: 26px; font-weight: 800; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7); white-space: nowrap; }
+
+  /* --- Cockpit frame: glareshield and pillars over the 3D view. --- */
+  #cockpit-frame { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+  #cockpit-frame .shield { position: absolute; left: 0; right: 0; bottom: 0; height: 118px; background: linear-gradient(to top, rgba(8, 10, 14, 0.96) 0%, rgba(8, 10, 14, 0.55) 55%, rgba(8, 10, 14, 0) 100%); }
+  #cockpit-frame .pillar { position: absolute; top: 0; bottom: 0; width: 64px; background: linear-gradient(to right, rgba(8, 10, 14, 0.92), rgba(8, 10, 14, 0)); }
+  #cockpit-frame .pillar.right { right: 0; transform: scaleX(-1); }
+  #cockpit-frame .pillar.left { left: 0; }
+
+  /* --- Overlays: title, pause, end. --- */
+  .overlay { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #eef1f5; background: linear-gradient(to bottom, rgba(10, 14, 24, 0.25) 0%, rgba(10, 14, 24, 0.55) 100%); padding: 24px; }
+  .overlay h1 { margin: 0; font-size: 76px; font-weight: 900; letter-spacing: 10px; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.75); }
+  .overlay h1 span { color: #ffb020; }
+  .overlay h2 { margin: 6px 0 0; font-size: 21px; font-weight: 500; color: #ffd9a0; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8); }
+  .overlay .tag { margin-top: 18px; font-size: 15px; color: #c8ccd4; max-width: 560px; line-height: 1.55; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+  .overlay .controls { margin-top: 26px; display: grid; grid-template-columns: auto auto; gap: 6px 18px; font-size: 14px; text-align: left; background: rgba(12, 16, 24, 0.62); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 14px 18px; }
+  .overlay .controls b { color: #ffb020; font-weight: 700; }
+  .overlay .go { margin-top: 26px; font-size: 19px; font-weight: 800; letter-spacing: 2px; color: #ffb020; animation: pulse 1.6s ease-in-out infinite; }
+  /* The end screen's prompt sits at the bottom edge, not in the centred
+     stack: the landed aeroplane fills the lower third of the frame and
+     used to cover it. */
+  #over .go { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); margin-top: 0; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+  .overlay .best { margin-top: 12px; font-size: 14px; color: #c8ccd4; }
+  .overlay .lines { margin-top: 16px; font-size: 17px; line-height: 1.7; background: rgba(12, 16, 24, 0.62); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 16px 22px; }
+  .overlay .lines div:first-child { font-size: 21px; font-weight: 800; color: #ffb020; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Volcano Run: fly a courier plane around a volcanic island, through the rings, and land it"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="cockpit-frame" class="hidden">
+  <div class="pillar left"></div>
+  <div class="pillar right"></div>
+  <div class="shield"></div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div id="objective" class="panel"></div>
+    <div id="top-right">
+      <span id="score" class="chip panel">Score 0</span>
+      <span id="rings" class="chip panel">Rings 0/24</span>
+      <span id="fuel" class="chip panel">Fuel 100%</span>
+      <span id="wind" class="chip panel">Wind 6 kt W</span>
+      <span id="time" class="chip panel">00:00</span>
+    </div>
+  </div>
+  <div id="warn"></div>
+  <div id="message"></div>
+  <div id="readouts">
+    <span class="chip panel">IAS <b id="ias">0 kt</b></span>
+    <span class="chip panel">ALT <b id="alt">0 ft</b></span>
+    <span class="chip panel">HDG <b id="hdg">000°</b></span>
+    <span class="chip panel">THR <b id="thr">0%</b></span>
+    <span class="chip panel"><b id="flaps">F0</b></span>
+    <span class="chip panel"><b id="brk">—</b></span>
+  </div>
+  <canvas id="gauges" width="500" height="104"></canvas>
+</div>
+
+<div id="title" class="overlay">
+  <h1>VOLCANO <span>RUN</span></h1>
+  <h2>Courier flights around a smoking island, at golden hour.</h2>
+  <div class="tag">Deliver three postcards — around the crater, over the lake, down the coast to the lighthouse — then bring her home and land on Runway 36. The rings are the road. The landing is the hard part.</div>
+  <div class="controls">
+    <span><b>↑ ↓</b> pitch</span><span><b>← →</b> bank</span>
+    <span><b>W / S</b> throttle</span><span><b>F</b> flaps</span>
+    <span><b>B</b> brakes</span><span><b>V</b> view (chase / cockpit / cinematic)</span>
+    <span><b>Mouse</b> gentle stick</span><span><b>P</b> pause &nbsp; <b>M</b> mute</span>
+  </div>
+  <div class="go">PRESS ENTER TO FLY</div>
+  <div id="best" class="best"></div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <h1 style="font-size: 44px; letter-spacing: 6px;">PAUSED</h1>
+  <div class="go">PRESS P TO KEEP FLYING</div>
+</div>
+
+<div id="over" class="overlay hidden">
+  <h1 id="over-title" style="font-size: 48px; letter-spacing: 6px;">RUN COMPLETE</h1>
+  <div id="over-lines" class="lines"></div>
+  <div class="go">PRESS R TO FLY AGAIN</div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
